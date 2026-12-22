@@ -65,8 +65,8 @@ HUNT_OBJECT = "caza_status.json"
 
 # Intentos por run (ajustable por variable de entorno del workflow).
 MAX_ATTEMPTS = int(os.environ.get("HUNTER_ATTEMPTS", "4"))
-SLEEP_MIN = 75
-SLEEP_MAX = 105
+SLEEP_MIN = 100
+SLEEP_MAX = 130
 # --------------------------------------------------------------
 
 _os_client = None
@@ -77,6 +77,8 @@ def _put_report(client, ns, estado, detalle):
     payload = {
         "actualizado": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "origen": "github-actions-v2",
+        "evento": os.environ.get("GITHUB_EVENT_NAME", "desconocido"),
+        "run_id": os.environ.get("GITHUB_RUN_ID", ""),
         "estado": estado,
         "detalle": detalle,
     }
