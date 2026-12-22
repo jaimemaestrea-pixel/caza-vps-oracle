@@ -1,0 +1,66 @@
+# Caza la instancia Ampere A1 gratuita en Oracle Cloud (Bogota) — v2.
+#
+# Mejoras frente a v1 (2026-10-07):
+# - Cron descentrado :03/:13/:23/:33/:43/:53 (cada 10 min). GitHub retrasa
+#   los cron que caen en punto (:00) por saturacion; a :03 arranca antes.
+# - Cache de pip: `pip install oci` pasa de ~60-90 s a pocos segundos
+#   tras la primera ejecucion.
+# - concurrency: los runs no se solapan; si uno se retrasa, el siguiente
+#   espera en cola en vez de pisarse o saltarse.
+# - timeout-minutes: 15 (un run v2 dura ~7 min: 4 intentos x ~90 s +
+#   arranque; 25 min era quemar minutos si algo se cuelga).
+# - continue-on-error en el paso de caza: SIN_CAPACIDAD es lo normal,
+#   no un fallo; el run queda en verde y el log manda (CAZA_RESULTADO).
+# - El hunter hace HASTA 4 intentos por run (variable HUNTER_ATTEMPTS).
+#
+# Instalacion: si ya tienes el repo v1, reemplaza estos dos archivos
+# por los v2 (mismo repo, mismo secreto OCI_PRIVATE_KEY, nada mas que
+# crear). Si es repo nuevo, sigue GUIA_GITHUB.md con estos archivos.
+#
+# Este archivo NO contiene secretos.
+
+name: Cazar VPS Bogota (Oracle)
+
+on:
+  schedule:
+    - cron: "3,13,23,33,43,53 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: caza-vps-bogota
+  cancel-in-progress: false
+
+jobs:
+  cazar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HUNTER_ATTEMPTS: "4"
+    steps:
+      - name: Descargar codigo del repo
+        uses: actions/checkout@v4
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Instalar SDK de Oracle
+        run: pip install oci
+
+      - name: Preparar llave API de Oracle
+        env:
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.oci
+          printf '%s' "$OCI_PRIVATE_KEY" > ~/.oci/oci_api_key.pem
+          chmod 600 ~/.oci/oci_api_key.pem
+          test -s ~/.oci/oci_api_key.pem && echo "Llave API lista."
+
+      - name: Intentar crear la instancia (hasta 4 intentos)
+        continue-on-error: true
+        run: python hunter.py
