@@ -55,9 +55,9 @@ OCPUS = 2
 MEMORY_GBS = 12
 DISPLAY_NAME = "vps-bogota"
 BOOT_GBS = 200
-# Imagen fija verificada 2026-10-06: Canonical-Ubuntu-24.04-aarch64-2026.09.18-0
+# Imagen fija verificada 2026-10-06: Canonical-Ubuntu-26.04-aarch64-2026.11.05-0
 # (completa, no Minimal). Fijarla evita listar imagenes en cada run.
-IMAGE_ID = "ocid1.image.oc1.sa-bogota-1.aaaaaaaac72ldb6fc74gple5tr2est47lyn6vgapch77hzqhxqdjtdevrica"
+IMAGE_ID = "ocid1.image.oc1.sa-bogota-1.aaaaaaaapu63vzubetdgfd3ck76fi6okgtkyws3a77vdoceegfdro7hyukwa"
 SSH_AUTHORIZED_KEYS = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGBD1agOLPAzC8k6ktMhBwSsybs+jEt0lErl7qxC6qxT jaime-oracle-bogota"
 KEY_FILE = os.path.expanduser("~/.oci/oci_api_key.pem")
 HUNT_BUCKET = "caza-vps-bogota"
