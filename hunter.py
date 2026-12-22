@@ -27,7 +27,7 @@ escribe en ~/.oci/oci_api_key.pem desde el Secret `OCI_PRIVATE_KEY`.
 
 Codigos de salida:
   0 = instancia creada (o ya existia)
-  1 = sin capacidad tras los 4 intentos (normal, no es error)
+  0 = creada, ya existia o sin capacidad tras los 4 intentos (normal)
   3 = cuota/limite del tenancy   4 = autenticacion/permisos
   5 = error de red transitorio   6 = throttling persistente
 """
@@ -227,7 +227,7 @@ def main():
                     dormir_entre_intentos(intento + 1)
                     continue
                 print("CAZA_RESULTADO=SIN_CAPACIDAD", flush=True)
-                return 1
+                return 0
             if tipo == "throttling":
                 throttle_seguidos += 1
                 reportar("throttling_429", f"Oracle freno el ritmo (intento {intento}); pausa 180 s")
@@ -271,7 +271,7 @@ def main():
         return 0
 
     print("CAZA_RESULTADO=SIN_CAPACIDAD", flush=True)
-    return 1
+    return 0
 
 
 if __name__ == "__main__":
