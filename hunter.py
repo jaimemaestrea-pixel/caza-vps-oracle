@@ -29,7 +29,7 @@ Codigos de salida:
   0 = instancia creada (o ya existia)
   0 = creada, ya existia o sin capacidad tras los 4 intentos (normal)
   3 = cuota/limite del tenancy   4 = autenticacion/permisos
-  5 = error de red transitorio   6 = throttling persistente
+  5 = error de red transitorio   0 = throttling (normal, reintenta la proxima corrida)
 """
 
 import concurrent.futures
@@ -233,12 +233,12 @@ def main():
                 reportar("throttling_429", f"Oracle freno el ritmo (intento {intento}); pausa 180 s")
                 if throttle_seguidos >= 2:
                     print("CAZA_RESULTADO=THROTTLING", flush=True)
-                    return 6
+                    return 0  # throttling: normal, la proxima corrida reintenta
                 if intento < MAX_ATTEMPTS:
                     time.sleep(180)
                     continue
                 print("CAZA_RESULTADO=THROTTLING", flush=True)
-                return 6
+                return 0  # throttling: normal, la proxima corrida reintenta
             if tipo == "cuota":
                 reportar("cuota", e.message or "")
                 print("CAZA_RESULTADO=CUOTA", flush=True)
