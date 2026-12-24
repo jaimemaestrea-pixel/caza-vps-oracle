@@ -95,6 +95,13 @@ def _stats_vacias():
         "por_dia_bogota_desde_v9": {},
         "por_hora_bogota_desde_v9": {},
         "historial_ultimos_30": [],
+        "ultimo_reporte_utc": "",
+        "huecos_sin_reporte": 0,
+        "hueco_maximo_min": 0,
+        "intentos_en_corrida_actual": 0,
+        "corridas_incompletas": 0,
+        "alertas": [],
+        "oportunidades": [],
     }
 
 
@@ -103,10 +110,27 @@ def _actualizar_stats(prev, estado, detalle, run_id, ahora_utc):
     for k, v in _stats_vacias().items():
         st.setdefault(k, v)
     bogota = ahora_utc - timedelta(hours=5)
+    # Deteccion de huecos: si el reporte anterior es viejo, el disparador
+    # o GitHub fallaron un rato (normal: reportes cada ~2 min en corrida,
+    # hueco entre corridas ~3 min; >25 min es anomalia).
+    if st.get("ultimo_reporte_utc"):
+        try:
+            prev_t = datetime.strptime(st["ultimo_reporte_utc"], "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc)
+            hueco = (ahora_utc - prev_t).total_seconds() / 60
+            if hueco > 25:
+                st["huecos_sin_reporte"] += 1
+                st["hueco_maximo_min"] = max(st["hueco_maximo_min"], round(hueco))
+        except Exception:
+            pass
+    st["ultimo_reporte_utc"] = ahora_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
     if estado == "iniciado" and run_id and run_id != st["ultimo_run_id_contado"]:
+        if 0 < st.get("intentos_en_corrida_actual", 0) < MAX_ATTEMPTS:
+            st["corridas_incompletas"] += 1
+        st["intentos_en_corrida_actual"] = 0
         st["corridas_exactas_desde_v9"] += 1
         st["ultimo_run_id_contado"] = run_id
     if estado in ESTADOS_INTENTO:
+        st["intentos_en_corrida_actual"] = st.get("intentos_en_corrida_actual", 0) + 1
         st["intentos_exactos_desde_v9"] += 1
         pe = st["por_estado_desde_v9"]
         pe[estado] = pe.get(estado, 0) + 1
@@ -132,6 +156,27 @@ def _actualizar_stats(prev, estado, detalle, run_id, ahora_utc):
     exactos = st["intentos_exactos_desde_v9"]
     thr = st["por_estado_desde_v9"].get("throttling_429", 0)
     st["pct_throttling_desde_v9"] = round(100 * thr / exactos, 1) if exactos else 0
+    # Alertas y oportunidades de mejora (reglas simples y explicables)
+    alertas, oport = [], []
+    pe = st["por_estado_desde_v9"]
+    if pe.get("auth_error"):
+        alertas.append("Error de autenticacion: revisar llave API y secreto OCI_PRIVATE_KEY")
+    if pe.get("cuota"):
+        alertas.append("Cuota/limite del tenancy: revisar limites Always Free")
+    if pe.get("error", 0) >= 3:
+        alertas.append("Errores repetidos de API: revisar detalle en historial")
+    if st["huecos_sin_reporte"]:
+        alertas.append(f"Huecos sin reporte: {st['huecos_sin_reporte']} (max {st['hueco_maximo_min']} min); revisar cron-job.org/GitHub")
+    if st["corridas_incompletas"] >= 3:
+        alertas.append(f"Corridas incompletas: {st['corridas_incompletas']}; posible timeout o freno temprano")
+    if exactos >= 20 and st["pct_throttling_desde_v9"] > 20:
+        oport.append("Throttling alto (>20%): bajar ritmo, disparador cada 15 min o pausas mas largas")
+    elif exactos >= 50 and st["pct_throttling_desde_v9"] < 2:
+        oport.append("Casi sin throttling: se podria subir ritmo a cada 7-8 min sin freno")
+    if total_int >= 2000:
+        oport.append("Mas de 2000 intentos sin capacidad: evaluar puente Altare mientras sigue la caza")
+    st["alertas"] = alertas
+    st["oportunidades"] = oport
     return st
 
 
@@ -147,7 +192,7 @@ def _put_report(client, ns, estado, detalle):
         prev_stats = None
     payload = {
         "actualizado": ahora.strftime("%Y-%m-%d %H:%M:%S UTC"),
-        "origen": "github-actions-v9",
+        "origen": "github-actions-v10",
         "evento": os.environ.get("GITHUB_EVENT_NAME", "desconocido"),
         "run_id": run_id,
         "estado": estado,
@@ -269,7 +314,7 @@ def main():
     print(f"Intentos por run: {MAX_ATTEMPTS}", flush=True)
 
     _os_client = _init_os_client(conf)
-    reportar("iniciado", "workflow v9 arrancando")
+    reportar("iniciado", "workflow v10 arrancando")
 
     existente = ya_existe(compute)
     if existente:
