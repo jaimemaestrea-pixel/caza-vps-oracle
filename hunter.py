@@ -38,7 +38,7 @@ import os
 import random
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 import oci
 
@@ -72,15 +72,87 @@ SLEEP_MAX = 130
 _os_client = None
 _executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
+# --- Estadisticas persistentes (v9, 2026-12-24) ---
+# El conteo exacto arranca con v9. La base anterior es estimada segun el
+# ritmo programado desde el primer disparo externo (2026-12-21 23:20 Bogota)
+# y se marca como estimada para no inventar precision.
+BASE_INTENTOS_ESTIMADOS = 1450
+BASE_CORRIDAS_ESTIMADAS = 377
+INICIO_CAZA_UTC = "2026-12-22 04:20:00 UTC"
+ESTADOS_INTENTO = {"sin_capacidad", "throttling_429", "creada", "cuota",
+                   "auth_error", "error", "red"}
+
+
+def _stats_vacias():
+    return {
+        "inicio_caza_utc": INICIO_CAZA_UTC,
+        "base_intentos_estimados": BASE_INTENTOS_ESTIMADOS,
+        "base_corridas_estimadas": BASE_CORRIDAS_ESTIMADAS,
+        "intentos_exactos_desde_v9": 0,
+        "corridas_exactas_desde_v9": 0,
+        "ultimo_run_id_contado": "",
+        "por_estado_desde_v9": {},
+        "por_dia_bogota_desde_v9": {},
+        "por_hora_bogota_desde_v9": {},
+        "historial_ultimos_30": [],
+    }
+
+
+def _actualizar_stats(prev, estado, detalle, run_id, ahora_utc):
+    st = prev if isinstance(prev, dict) and prev else _stats_vacias()
+    for k, v in _stats_vacias().items():
+        st.setdefault(k, v)
+    bogota = ahora_utc - timedelta(hours=5)
+    if estado == "iniciado" and run_id and run_id != st["ultimo_run_id_contado"]:
+        st["corridas_exactas_desde_v9"] += 1
+        st["ultimo_run_id_contado"] = run_id
+    if estado in ESTADOS_INTENTO:
+        st["intentos_exactos_desde_v9"] += 1
+        pe = st["por_estado_desde_v9"]
+        pe[estado] = pe.get(estado, 0) + 1
+        dia = bogota.strftime("%Y-%m-%d")
+        pd = st["por_dia_bogota_desde_v9"]
+        pd[dia] = pd.get(dia, 0) + 1
+        hora = bogota.strftime("%H")
+        ph = st["por_hora_bogota_desde_v9"]
+        ph[hora] = ph.get(hora, 0) + 1
+    hist = st["historial_ultimos_30"]
+    hist.append({"hora_bogota": bogota.strftime("%Y-%m-%d %H:%M:%S"),
+                 "estado": estado, "detalle": detalle[:120]})
+    st["historial_ultimos_30"] = hist[-30:]
+    # Derivados para el dashboard
+    inicio = datetime.strptime(INICIO_CAZA_UTC, "%Y-%m-%d %H:%M:%S %Z").replace(tzinfo=timezone.utc)
+    horas = max((ahora_utc - inicio).total_seconds() / 3600, 0.01)
+    total_int = st["base_intentos_estimados"] + st["intentos_exactos_desde_v9"]
+    total_cor = st["base_corridas_estimadas"] + st["corridas_exactas_desde_v9"]
+    st["total_intentos_estimado"] = total_int
+    st["total_corridas_estimado"] = total_cor
+    st["horas_cazando"] = round(horas, 1)
+    st["intentos_por_hora_promedio"] = round(total_int / horas, 1)
+    exactos = st["intentos_exactos_desde_v9"]
+    thr = st["por_estado_desde_v9"].get("throttling_429", 0)
+    st["pct_throttling_desde_v9"] = round(100 * thr / exactos, 1) if exactos else 0
+    return st
+
 
 def _put_report(client, ns, estado, detalle):
+    ahora = datetime.now(timezone.utc)
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    prev_stats = None
+    try:
+        obj = client.get_object(ns, HUNT_BUCKET, HUNT_OBJECT)
+        prev = json.loads(obj.data.content.decode("utf-8"))
+        prev_stats = prev.get("estadisticas")
+    except Exception:
+        prev_stats = None
     payload = {
-        "actualizado": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
-        "origen": "github-actions-v2",
+        "actualizado": ahora.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "origen": "github-actions-v9",
         "evento": os.environ.get("GITHUB_EVENT_NAME", "desconocido"),
-        "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+        "run_id": run_id,
         "estado": estado,
         "detalle": detalle,
+        "estadisticas": _actualizar_stats(prev_stats, estado, detalle, run_id, ahora),
     }
     client.put_object(ns, HUNT_BUCKET, HUNT_OBJECT,
                       put_object_body=json.dumps(payload).encode("utf-8"))
@@ -197,7 +269,7 @@ def main():
     print(f"Intentos por run: {MAX_ATTEMPTS}", flush=True)
 
     _os_client = _init_os_client(conf)
-    reportar("iniciado", "workflow v2 arrancando")
+    reportar("iniciado", "workflow v9 arrancando")
 
     existente = ya_existe(compute)
     if existente:
